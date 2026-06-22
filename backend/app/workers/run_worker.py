@@ -193,9 +193,7 @@ async def continue_after_framing(
             goal = transition.scalar_one_or_none()
             if goal is None:
                 run = await session.get(Run, run_id)
-                if run is None:
-                    return
-                await _mark_cancelled(run_id)
+                await _handle_lost_startup_transition(run_id, run)
                 return
             session.add(
                 Message(
@@ -554,6 +552,19 @@ def _exception_reason(exc: BaseException) -> str:
         return f"{type(exc).__name__}: caused by {type(cause).__name__}: {cause_message}"
 
     return repr(exc)
+
+
+async def _handle_lost_startup_transition(run_id: uuid.UUID, run: Run | None) -> None:
+    """Handle a failed questioning→running transition.
+
+    When two workers race on POST /answers, the loser must not cancel the run
+    that already transitioned to ``running``. Only finalize when the user set
+    ``cancelling`` before the transition completed.
+    """
+    if run is None:
+        return
+    if run.status == RunStatus.cancelling:
+        await _mark_cancelled(run_id)
 
 
 async def _mark_cancelled(run_id: uuid.UUID) -> None:

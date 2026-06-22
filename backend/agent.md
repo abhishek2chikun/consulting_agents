@@ -235,6 +235,7 @@ Tests are split into:
 
 ## Current progress (latest)
 
+- **2026-06-22 (critical bug fix):** Duplicate `POST /answers` workers no longer cancel an active run when the conditional `questioning→running` transition loses the race. Loser now no-ops unless status is already `cancelling` (`_handle_lost_startup_transition` + unit tests in `tests/unit/test_startup_transition_race.py`).
 - Added `app.agents.tools.providers` with:
   - `base.py` (`SearchResult`, `SearchProvider` protocol)
   - `tavily.py`, `exa.py`, `perplexity.py` adapters
