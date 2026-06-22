@@ -202,6 +202,52 @@ Tests are split into:
 - `backend/tests/integration/` — hit real services (Postgres, etc.).
   Require `make db-up` and a working `DATABASE_URL`.
 
+## Run retry and resume
+
+Same-run retry/resume lets operators continue a **failed** or **cancelled** consulting
+run without re-submitting the questionnaire or creating a new run row.
+
+### API
+
+- `POST /runs/{id}/retry` in `app/api/runs.py` — see `backend/README.md` for the
+  status-code matrix.
+- Uses a conditional `UPDATE … WHERE status IN (failed, cancelled)` so only one
+  concurrent retry wins; others get `409`.
+- Publishes `run_retry_started` with `resume_from` before spawning `retry_failed_run`.
+
+### State reconstruction (not checkpoint-based)
+
+`app/workers/run_worker.py` rebuilds `RunState` from durable Postgres rows:
+
+| Source | Used for |
+|--------|----------|
+| Latest user `Message` | Questionnaire answers |
+| `Artifact` rows | Stage outputs (`artifacts` map) |
+| `Evidence` rows | Citation registry |
+| Latest `Gate` per stage | Verdicts, attempts, reiterate scope |
+
+Entry node (`_resume_entry_node`): first stage without an `advance` gate → else
+`synthesis` if `final_report.md` missing → else `audit`.
+
+### Reiterate scope on resume
+
+When resuming mid-reiterate, `_resume_target_agents` restores `target_agents` from the
+latest gate for the entry stage. Stage workers filter to those slugs (or
+`{stage}.{worker}` qualified names) and the reviewer prompt includes a focus clause.
+
+### Stale-run recovery path
+
+`app/agents/_engine/recovery.sweep_stale_runs()` runs at API startup and marks
+`running` rows with an expired heartbeat as `failed`. Operators then use Retry/Resume.
+
+### Related (distinct concepts)
+
+- **Stage reiterate:** reviewer returns `reiterate` with optional `target_agents`;
+  same run, same graph invocation, scoped worker fanout.
+- **Bedrock bearer HTTP retry:** `_BedrockBearerChatModel` in `app/agents/llm.py`
+  retries transient `429/5xx` and transport errors (`bedrock_retry_*` settings in
+  `app/core/config.py`). Independent of run lifecycle retry.
+
 ## Progress
 
 - M1.1 — FastAPI scaffold + `/health` endpoint + Settings: **Done**.

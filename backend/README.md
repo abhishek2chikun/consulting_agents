@@ -112,10 +112,38 @@ The API is now available at **http://localhost:8000**.
 | `GET` | `/runs/{id}/stream` | SSE stream of live run events |
 | `POST` | `/runs/{id}/answers` | Submit framing questionnaire answers |
 | `POST` | `/runs/{id}/cancel` | Cancel a running run |
+| `POST` | `/runs/{id}/retry` | Retry or resume a failed/cancelled run in place |
 | `GET` | `/runs/{id}/artifacts/{path}` | Fetch a run artifact |
 | `GET` | `/runs/{id}/evidence` | List cited evidence items |
 
 Interactive docs: **http://localhost:8000/docs** (Swagger UI) or `/redoc`.
+
+### `POST /runs/{id}/retry`
+
+Same-run retry/resume for consulting task types (`market_entry`, etc.). Rebuilds graph
+state from Postgres and continues from the first incomplete node.
+
+**Preconditions**
+
+| Check | Error |
+|-------|-------|
+| Run exists | `404` |
+| Task supports retry (not `ma` stub) | `400` |
+| Status is `failed` or `cancelled` | `409` |
+| Latest user message has saved questionnaire answers | `409` |
+| Concurrent retry lost the DB race | `409` |
+
+**Success:** `204 No Content`. Run status → `running`, `completed_at` cleared,
+`run_retry_started` SSE event published with `{"resume_from": "<graph node>"}`, then
+`retry_failed_run` scheduled on the in-process task registry.
+
+**State reconstruction** (`app/workers/run_worker.py`): questionnaire answers from the
+latest user `Message`, artifacts, evidence, gate verdicts, and `stage_attempts`. Entry
+node is the first stage whose latest gate is not `advance`, else `synthesis` if
+`final_report.md` is missing, else `audit`. Mid-reiterate resumes restore
+`target_agents` from the latest gate for that stage.
+
+**Tests:** `tests/integration/test_run_lifecycle.py`, `tests/unit/test_retry_resume_helpers.py`
 
 ---
 
