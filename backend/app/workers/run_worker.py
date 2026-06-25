@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.agents._engine.graph import build_consulting_graph
 from app.agents._engine.nodes.audit import AUDIT_PATH, REPORT_PATH
@@ -174,37 +174,13 @@ async def continue_after_framing(
     try:
         factory = model_factory or await default_model_factory(run_id)
 
-        # 1. Persist answers as a single user-role message (audit trail).
+        # 1. Load goal — POST /answers already atomically transitioned the run
+        # to running and persisted the user message.
         async with AsyncSessionLocal() as session:
-            started_at = _utcnow()
-            transition = await session.execute(
-                update(Run)
-                .where(
-                    Run.id == run_id,
-                    Run.status.in_((RunStatus.created, RunStatus.questioning)),
-                )
-                .values(
-                    status=RunStatus.running,
-                    started_at=started_at,
-                    heartbeat_at=started_at,
-                )
-                .returning(Run.goal)
-            )
-            goal = transition.scalar_one_or_none()
-            if goal is None:
-                run = await session.get(Run, run_id)
-                if run is None:
-                    return
-                await _mark_cancelled(run_id)
+            run = await session.get(Run, run_id)
+            if run is None or run.status not in (RunStatus.running, RunStatus.cancelling):
                 return
-            session.add(
-                Message(
-                    run_id=run_id,
-                    role=MessageRole.user,
-                    content=json.dumps(answers),
-                )
-            )
-            await session.commit()
+            goal = run.goal
 
         # 2. Build the framing brief from goal + answers (no second LLM call).
         framing_brief: FramingBrief = {

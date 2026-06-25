@@ -409,14 +409,11 @@ def _aws_factory(model: str, key: str | None) -> BaseChatModel:
 
     Credential resolution order (highest priority first):
 
-    1. ``AWS_ACCESS_KEY_ID`` + ``AWS_SECRET_ACCESS_KEY`` already in env
+    1. Encrypted provider key or ``BEDROCK_API_KEY`` — AWS credential bundle
+        or bearer token from settings/env.
+    2. ``AWS_ACCESS_KEY_ID`` + ``AWS_SECRET_ACCESS_KEY`` already in env
         → boto3's default credential chain handles it automatically.
-    2. ``BEDROCK_API_KEY`` in env — if it is an AWS credential bundle,
-        blob produced by the AWS toolkit. The parsed access key + secret
-        are passed directly to ``ChatBedrockConverse`` for this call only.
-    3. ``BEDROCK_API_KEY`` as an API key → direct Bedrock Runtime HTTP with
-        ``Authorization: Bearer ...``.
-    4. Neither → ChatBedrockConverse is created without explicit creds;
+    3. Neither → ChatBedrockConverse is created without explicit creds;
         boto3 will try instance-profile / SSO / etc.
 
     ``AWS_REGION`` sets the region (default ``us-east-1``).
@@ -432,10 +429,6 @@ def _aws_factory(model: str, key: str | None) -> BaseChatModel:
     retry_max_attempts = settings.bedrock_retry_max_attempts
     retry_initial_seconds = settings.bedrock_retry_initial_seconds
     retry_max_seconds = settings.bedrock_retry_max_seconds
-
-    # If standard IAM env vars are already present, let boto3 use them.
-    if os.environ.get("AWS_ACCESS_KEY_ID"):
-        return ChatBedrockConverse(model=bedrock_model, region_name=region)
 
     raw_key = _bedrock_api_key(key)
     if raw_key:
@@ -459,6 +452,11 @@ def _aws_factory(model: str, key: str | None) -> BaseChatModel:
             retry_initial_seconds=retry_initial_seconds,
             retry_max_seconds=retry_max_seconds,
         )
+
+    # Fall back to ambient IAM credentials only when no explicit Bedrock key
+    # was configured in settings or BEDROCK_API_KEY.
+    if os.environ.get("AWS_ACCESS_KEY_ID"):
+        return ChatBedrockConverse(model=bedrock_model, region_name=region)
 
     return ChatBedrockConverse(model=bedrock_model, region_name=region)
 
