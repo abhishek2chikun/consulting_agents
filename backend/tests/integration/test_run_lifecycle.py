@@ -373,7 +373,7 @@ async def test_answers_drive_full_pipeline_and_persist_artifacts(
         async with AsyncSessionLocal() as session:
             run = await session.get(Run, run_id)
             assert run is not None
-            assert run.status == RunStatus.questioning
+            assert run.status == RunStatus.running
 
         # Worker now drives the full pipeline; wait for completion.
         await _wait_for_run_status(run_id, RunStatus.completed)
@@ -715,5 +715,72 @@ async def test_reconstruct_retry_state_restores_reiterate_target_agents() -> Non
         retry_state = await _reconstruct_retry_state(run_id, profile=profile)
         assert retry_state.entry_node == "stage2_competitive"
         assert retry_state.initial["target_agents"] == ["pricing"]
+    finally:
+        await _cleanup_run(run_id)
+
+
+@pytest.mark.asyncio
+async def test_submit_answers_rejects_before_questionnaire_ready(
+    client: httpx.AsyncClient,
+) -> None:
+    create = await client.post(
+        "/runs",
+        json={
+            "task_type": "market_entry",
+            "goal": "Plan market entry",
+            "document_ids": [],
+        },
+    )
+    assert create.status_code == 201, create.text
+    run_id = uuid.UUID(create.json()["run_id"])
+    try:
+        submit = await client.post(
+            f"/runs/{run_id}/answers",
+            json={"answers": {"time_horizon": "12 months", "budget": "medium"}},
+        )
+        assert submit.status_code == 409
+        assert submit.json()["detail"] == "questionnaire is not ready yet"
+    finally:
+        await _cleanup_run(run_id)
+
+
+@pytest.mark.asyncio
+async def test_submit_answers_concurrent_requests_only_one_starts(
+    client: httpx.AsyncClient,
+) -> None:
+    create = await client.post(
+        "/runs",
+        json={
+            "task_type": "market_entry",
+            "goal": "Plan market entry",
+            "document_ids": [],
+        },
+    )
+    assert create.status_code == 201, create.text
+    run_id = uuid.UUID(create.json()["run_id"])
+    try:
+        await _wait_for_artifact_path(client, run_id, "framing/questionnaire.json")
+
+        first, second = await asyncio.gather(
+            client.post(
+                f"/runs/{run_id}/answers",
+                json={"answers": {"time_horizon": "12 months", "budget": "medium"}},
+            ),
+            client.post(
+                f"/runs/{run_id}/answers",
+                json={"answers": {"time_horizon": "12 months", "budget": "medium"}},
+            ),
+        )
+        statuses = sorted([first.status_code, second.status_code])
+        assert statuses == [204, 409]
+        conflict = first if first.status_code == 409 else second
+        assert conflict.json()["detail"] == "run is not accepting questionnaire answers"
+
+        await _wait_for_run_status(run_id, RunStatus.completed)
+
+        async with AsyncSessionLocal() as session:
+            run = await session.get(Run, run_id)
+            assert run is not None
+            assert run.status == RunStatus.completed
     finally:
         await _cleanup_run(run_id)

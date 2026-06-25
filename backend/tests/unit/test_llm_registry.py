@@ -287,6 +287,38 @@ async def test_get_chat_model_aws_uses_bearer_bedrock_api_key(
 
 
 @pytest.mark.asyncio
+async def test_get_chat_model_aws_prefers_configured_key_over_ambient_iam(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Configured Bedrock keys must win over ambient AWS_ACCESS_KEY_ID env vars."""
+    _patch_service(
+        monkeypatch,
+        overrides={
+            "framing": {
+                "provider": "aws",
+                "model": "us.anthropic.claude-haiku-3-5-20241022-v1:0",
+            }
+        },
+        keys={"aws": "AKIACONFIGUREDKEY123:configured-secret"},
+    )
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAAMBIENTKEY999")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ambient-secret")
+    monkeypatch.delenv("BEDROCK_API_KEY", raising=False)
+
+    model = _StubChatModel()
+    constructor = MagicMock(return_value=model)
+    monkeypatch.setattr(llm_module, "ChatBedrockConverse", constructor)
+
+    session = MagicMock(spec=AsyncSession)
+    result = await get_chat_model("framing", session=session)
+
+    assert result is model
+    call_kwargs = constructor.call_args.kwargs
+    assert call_kwargs["aws_access_key_id"].get_secret_value() == "AKIACONFIGUREDKEY123"
+    assert call_kwargs["aws_secret_access_key"].get_secret_value() == "configured-secret"
+
+
+@pytest.mark.asyncio
 async def test_get_chat_model_aws_bearer_uses_configured_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

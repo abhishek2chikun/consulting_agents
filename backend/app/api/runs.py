@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from app.core.db import get_session
 from app.core.events import publish
 from app.core.sse import stream_run_events
 from app.core.task_registry import TASK_REGISTRY
-from app.models import Artifact, Evidence, Run, RunStatus
+from app.models import Artifact, Evidence, Message, MessageRole, Run, RunStatus
 from app.schemas.runs import (
     ArtifactContentResponse,
     CreateRunRequest,
@@ -126,6 +127,19 @@ async def submit_answers(
             status_code=status.HTTP_409_CONFLICT,
             detail="run is not accepting questionnaire answers",
         )
+    questionnaire = (
+        await session.execute(
+            select(Artifact).where(
+                Artifact.run_id == run_id,
+                Artifact.path == "framing/questionnaire.json",
+            )
+        )
+    ).scalar_one_or_none()
+    if questionnaire is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="questionnaire is not ready yet",
+        )
     profile = _profile_for_task_type(run.task_id)
     if profile is None:
         raise HTTPException(
@@ -133,7 +147,36 @@ async def submit_answers(
             detail="task_type does not accept questionnaire answers",
         )
 
+    now = datetime.now(UTC)
+    transition = await session.execute(
+        update(Run)
+        .where(
+            Run.id == run_id,
+            Run.status == RunStatus.questioning,
+        )
+        .values(
+            status=RunStatus.running,
+            started_at=now,
+            heartbeat_at=now,
+        )
+        .returning(Run.id)
+    )
+    if transition.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="run is not accepting questionnaire answers",
+        )
+    session.add(
+        Message(
+            run_id=run_id,
+            role=MessageRole.user,
+            content=json.dumps(body.answers),
+        )
+    )
+    await session.commit()
+
     model_factory = await factory_builder(run_id)
+    TASK_REGISTRY.cancel(f"run:{run_id}")
     TASK_REGISTRY.spawn(
         f"run:{run_id}",
         continue_after_framing(run_id, body.answers, profile=profile, model_factory=model_factory),
@@ -210,6 +253,7 @@ async def retry_run(
         )
     await session.commit()
     await publish(run_id, "run_retry_started", {"resume_from": resume_from}, agent="system")
+    TASK_REGISTRY.cancel(f"run:{run_id}")
     TASK_REGISTRY.spawn(
         f"run:{run_id}",
         retry_failed_run(run_id, profile=profile, model_factory=model_factory),
