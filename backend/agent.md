@@ -251,6 +251,13 @@ Tests are split into:
   - `tests/integration/test_health_search.py`
   - `tests/fixtures/{tavily_response,exa_response,perplexity_response}.json`
 
+## Critical bug fixes (automation)
+
+### 2026-06-28 — Duplicate POST /answers no longer cancels winning pipeline
+- `continue_after_framing` CAS losers now exit quietly when the run is already
+  `running`/`questioning` instead of calling `_mark_cancelled`, which previously
+  aborted an in-flight winner on double-submit or multi-tab races.
+
 ## Deferred work
 
 - **M4.5 / M4.6 tool-level evidence registration** depends on run-scoped

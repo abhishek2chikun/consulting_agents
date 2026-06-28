@@ -374,6 +374,54 @@ async def test_continue_after_framing_honors_cooperative_cancel(
 
 
 @pytest.mark.asyncio
+async def test_continue_after_framing_duplicate_submit_does_not_cancel_winner(
+    fresh_run: uuid.UUID,
+) -> None:
+    """Concurrent answer submissions must not mark a winning run as cancelled."""
+
+    async with AsyncSessionLocal() as session:
+        session.add(
+            Artifact(
+                run_id=fresh_run,
+                path="framing/questionnaire.json",
+                kind="json",
+                content='{"items": []}',
+            )
+        )
+        await session.commit()
+
+    models, factory = _build_factories()
+    models["framing"].structured_responses.clear()
+
+    await asyncio.gather(
+        continue_after_framing(
+            fresh_run,
+            answers={"time_horizon": "12 months"},
+            profile=MARKET_ENTRY_PROFILE,
+            model_factory=factory,
+        ),
+        continue_after_framing(
+            fresh_run,
+            answers={"time_horizon": "12 months"},
+            profile=MARKET_ENTRY_PROFILE,
+            model_factory=factory,
+        ),
+    )
+
+    async with AsyncSessionLocal() as session:
+        run = await session.get(Run, fresh_run)
+        messages = (
+            (await session.execute(select(Message).where(Message.run_id == fresh_run)))
+            .scalars()
+            .all()
+        )
+
+    assert run is not None
+    assert run.status == RunStatus.completed
+    assert len(messages) == 1
+
+
+@pytest.mark.asyncio
 async def test_continue_after_framing_marks_cancelled_when_task_is_cancelled(
     fresh_run: uuid.UUID,
 ) -> None:

@@ -195,6 +195,16 @@ async def continue_after_framing(
                 run = await session.get(Run, run_id)
                 if run is None:
                     return
+                # Lost a concurrent claim or the run already advanced; only
+                # finalize when the user explicitly cancelled during startup.
+                if run.status in (
+                    RunStatus.running,
+                    RunStatus.questioning,
+                    RunStatus.completed,
+                    RunStatus.failed,
+                    RunStatus.cancelled,
+                ):
+                    return
                 await _mark_cancelled(run_id)
                 return
             session.add(
