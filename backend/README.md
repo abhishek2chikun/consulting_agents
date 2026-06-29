@@ -110,7 +110,7 @@ The API is now available at **http://localhost:8000**.
 | `POST` | `/runs` | Create a new agent run |
 | `GET` | `/runs/{id}` | Get run status and artifact paths |
 | `GET` | `/runs/{id}/stream` | SSE stream of live run events |
-| `POST` | `/runs/{id}/answers` | Submit framing questionnaire answers |
+| `POST` | `/runs/{id}/answers` | Submit framing questionnaire answers (idempotent: duplicate submits do not cancel an in-flight winner) |
 | `POST` | `/runs/{id}/cancel` | Cancel a running run |
 | `GET` | `/runs/{id}/artifacts/{path}` | Fetch a run artifact |
 | `GET` | `/runs/{id}/evidence` | List cited evidence items |
