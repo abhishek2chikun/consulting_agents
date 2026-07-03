@@ -85,6 +85,25 @@ Postgres.
    Click a chip to scroll its source card into view in the right pane.
 6. Cancel anytime via the "Cancel run" button in the Usage panel.
 
+## Retry and resume failed runs
+
+When a run **fails** or is **cancelled**, open `/runs/[id]` and click **Retry** or
+**Resume**. The pipeline continues on the same run URL — no new questionnaire, no
+duplicate run row.
+
+- **Resume** appears for cancelled runs; **Retry** for failed runs. Both call
+  `POST /runs/{id}/retry`.
+- State is rebuilt from saved questionnaire answers, artifacts, evidence, and gate
+  verdicts (not LangGraph Postgres checkpoints).
+- The worker starts at the first incomplete stage (or `synthesis` / `audit` if stages
+  finished but final artifacts are missing).
+- If the run was mid-**reiterate**, only the scoped sub-agents from the latest gate
+  are re-run.
+- Live activity continues on the same SSE stream (`run_retry_started`, then stage events).
+
+Runs that stall without a heartbeat are marked **failed** after
+`stale_run_threshold_seconds` (default 300s) on API startup; use Retry/Resume from there.
+
 ## Run workspace (`/runs/[id]`)
 
 Four panes:
